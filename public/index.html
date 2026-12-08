@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rastreador de Encomendas</title>
+<meta name="theme-color" content="#1a7dff">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<nav class="side" aria-label="Navegação principal">
+  <button class="nav" data-view="notifications" aria-label="Notificações" title="Avisos"><svg viewBox="0 0 24 24"><path d="M12 22a2.4 2.4 0 0 0 2.4-2.4h-4.8A2.4 2.4 0 0 0 12 22Zm7-6.5V11a7 7 0 0 0-5.5-6.8V3.5a1.5 1.5 0 0 0-3 0v.7A7 7 0 0 0 5 11v4.5L3 17.5V19h18v-1.5l-2-2Z"/></svg><span class="dot" id="bellDot" hidden></span><span class="lbl">Avisos</span></button>
+  <button class="nav active" data-view="parcels" aria-label="Encomendas" title="Encomendas"><svg viewBox="0 0 24 24"><path d="M7 18a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm10 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM1 2v2h2l3.6 7.6-1.4 2.4A2 2 0 0 0 7 17h12v-2H7.4l1.1-2h7.5a2 2 0 0 0 1.7-1l3.6-6.5A1 1 0 0 0 20.4 4H5.2l-.9-2H1Z"/></svg><span class="lbl">Encomendas</span></button>
+  <button class="nav" data-view="settings" aria-label="Configurações" title="Ajustes"><svg viewBox="0 0 24 24"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6a.5.5 0 0 0 .1-.6l-2-3.5a.5.5 0 0 0-.6-.2l-2.5 1a7.3 7.3 0 0 0-1.7-1l-.4-2.6a.5.5 0 0 0-.5-.4h-4a.5.5 0 0 0-.5.4l-.4 2.6a7.3 7.3 0 0 0-1.7 1l-2.5-1a.5.5 0 0 0-.6.2l-2 3.5a.5.5 0 0 0 .1.6L4.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6a.5.5 0 0 0-.1.6l2 3.5c.1.2.4.3.6.2l2.5-1c.5.4 1.1.7 1.7 1l.4 2.6c0 .2.2.4.5.4h4c.3 0 .5-.2.5-.4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1c.2.1.5 0 .6-.2l2-3.5a.5.5 0 0 0-.1-.6L19.4 13ZM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/></svg><span class="lbl">Ajustes</span></button>
+</nav>
+
+<main id="main">
+  <div class="banner" id="banner" hidden></div>
+
+  <section id="view-parcels" class="view">
+    <div class="tabs" id="tabs" role="tablist" aria-label="Filtrar encomendas"></div>
+    <input class="search mobile-only" id="searchM" type="search" placeholder="Buscar apelido, código, transportadora…" aria-label="Buscar encomendas">
+    <div class="grid" id="grid" aria-live="polite"></div>
+  </section>
+
+  <section id="view-notifications" class="view" hidden>
+    <div class="head"><h1>Notificações</h1><div class="row"><button class="btn ghost" id="readAll">Marcar todas como lidas</button><button class="btn ghost" id="clearNotifs">Limpar</button></div></div>
+    <div id="notifList" class="stack"></div>
+  </section>
+
+  <section id="view-settings" class="view" hidden>
+    <div class="head"><h1>Configurações</h1></div>
+    <div class="card pad stack">
+      <label class="switch"><input type="checkbox" id="optNotify"><span>Notificações do navegador</span></label>
+      <p class="muted small" id="notifHelp">Funcionam enquanto o app estiver aberto. A permissão só é pedida quando você ativa esta opção.</p>
+      <label class="switch"><input type="checkbox" id="optAuto"><span>Atualizar automaticamente enquanto o app estiver aberto</span></label>
+      <label class="switch"><input type="checkbox" id="optDemo"><span>Modo demonstração (dados fictícios)</span></label>
+      <p class="muted small" id="apiStatus"></p>
+      <button class="btn ghost danger" id="wipe">Apagar todos os dados deste navegador</button>
+    </div>
+  </section>
+</main>
+
+<aside id="detail" aria-label="Detalhes da encomenda">
+  <input class="search desk-only" id="searchD" type="search" placeholder="Buscar…" aria-label="Buscar encomendas">
+  <div class="panel" id="panel"></div>
+</aside>
+
+<dialog id="dlgAdd"><form method="dialog" id="formAdd" class="stack">
+  <h2>Adicionar encomenda</h2>
+  <label>Código de rastreamento<input id="fCode" required maxlength="44" autocomplete="off" placeholder="Ex.: BR123456789BR"></label>
+  <label>Apelido (opcional)<input id="fNick" maxlength="40" placeholder="Ex.: fone de ouvido"></label>
+  <label>Transportadora<select id="fCourier"><option value="auto">Detectar automaticamente</option></select></label>
+  <label id="fDocWrap" hidden>CPF/CNPJ do destinatário (só dígitos; exigido pela J&amp;T)<input id="fDoc" inputmode="numeric" maxlength="14" autocomplete="off"></label>
+  <p class="error" id="fErr" role="alert" hidden></p>
+  <div class="row end"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn" id="fSubmit" value="ok">Adicionar</button></div>
+</form></dialog>
+
+<dialog id="dlgEdit"><form method="dialog" class="stack"><h2>Editar apelido</h2>
+  <input id="eNick" maxlength="40" aria-label="Apelido">
+  <div class="row end"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn" value="ok">Salvar</button></div></form></dialog>
+
+<dialog id="dlgDel"><form method="dialog" class="stack"><h2>Excluir encomenda?</h2><p id="delText"></p>
+  <div class="row end"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn danger" value="ok">Excluir</button></div></form></dialog>
+
+<div id="toasts" aria-live="polite"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

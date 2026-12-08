@@ -1,0 +1,2 @@
+Coloque aqui a imagem do mascote com o nome "gato" (gato.png, gato.webp, gato.svg, gato.jpg ou gato.gif).
+O app tenta essas extensões automaticamente; se nenhuma existir, mostra um emoji no lugar.
