@@ -1,4 +1,3 @@
-
 import { $, $$, esc, norm, fmtDate, fmtDateTime, debounce, toast, sleep } from './util.js';
 import { parcels, prefs, db, reconcile, normCode } from './storage.js';
 import { CARRIERS, carrierName, hintCarrier, statusLabel, FILTERS, groupOf, STEPS, stepIndex } from './carriers.js';
@@ -10,8 +9,9 @@ import { initFx, confetti } from './fx.js';
 
 const MIN_AUTO = 15 * 60 * 1000, MIN_MANUAL = 60 * 1000;
 
-// documents guarda CPF/CNPJ somente na memória da página.
-// Nada é gravado no LocalStorage ou IndexedDB.
+// documents e sessionDoc guardam CPF/CNPJ somente na memória da página.
+// Nada é gravado no LocalStorage, SessionStorage ou IndexedDB.
+// Ao recarregar ou fechar a página, o documento é perdido e pedido de novo.
 const S = {
   filter: prefs.get().filter,
   q: '',
@@ -19,7 +19,8 @@ const S = {
   view: 'parcels',
   loading: new Set(),
   cache: new Map(),
-  documents: new Map(),
+  documents: new Map(),   // documento por encomenda (memória)
+  sessionDoc: '',         // documento informado ao entrar (memória)
   apiOk: false,
   seen: new Set(),
   lastSel: null,
@@ -211,7 +212,7 @@ const renderAll = () => {
   renderDetail();
 };
 
-// ---------- identificação de documento ----------
+// ---------- identificação de documento (CPF/CNPJ) ----------
 function needsDocument(p) {
   const slug = p.courier === 'auto'
     ? hintCarrier(p.code)
@@ -220,33 +221,97 @@ function needsDocument(p) {
   return Boolean(CARRIERS.find(c => c.slug === slug)?.needsDocument);
 }
 
-function getDocument(p, manual) {
+// Valida os dígitos verificadores do CPF.
+function cpfValido(c) {
+  if (c.length !== 11 || /^(\d)\1{10}$/.test(c)) return false;
+
+  const dv = (n) => {
+    let soma = 0;
+    for (let i = 0; i < n; i++) soma += Number(c[i]) * (n + 1 - i);
+    const r = (soma * 10) % 11;
+    return r === 10 ? 0 : r;
+  };
+
+  return dv(9) === Number(c[9]) && dv(10) === Number(c[10]);
+}
+
+// CPF: confere os dígitos. CNPJ: confere só o tamanho.
+const docValido = (d) => d.length === 14 || cpfValido(d);
+
+// Janela própria para pedir o documento (substitui o prompt()).
+// Devolve só os dígitos, ou null se a pessoa cancelar.
+let askPending = null;
+
+function askDocument() {
+  if (askPending) return askPending;
+
+  askPending = new Promise((resolve) => {
+    const dlg = document.createElement('dialog');
+
+    dlg.innerHTML = `
+      <form method="dialog" style="display:grid;gap:12px;min-width:280px">
+        <h3 style="margin:0">Informe seu CPF</h3>
+        <p class="muted small" style="margin:0">Usado só para consultar suas encomendas. Não é salvo e será pedido de novo na próxima vez que você entrar.</p>
+        <input inputmode="numeric" autocomplete="off" maxlength="18" placeholder="Somente números" aria-label="CPF ou CNPJ">
+        <p class="error small" role="alert" hidden></p>
+        <div class="actions">
+          <button type="button" class="btn ghost" data-cancel>Agora não</button>
+          <button class="btn">Continuar</button>
+        </div>
+      </form>`;
+
+    const input = dlg.querySelector('input');
+    const err = dlg.querySelector('.error');
+    let result = null;
+
+    dlg.querySelector('[data-cancel]').onclick = () => dlg.close();
+
+    dlg.querySelector('form').addEventListener('submit', (e) => {
+      const d = input.value.replace(/\D/g, '');
+
+      if (!docValido(d)) {
+        e.preventDefault();
+        err.textContent = 'CPF ou CNPJ inválido. Confira os números.';
+        err.hidden = false;
+        return;
+      }
+
+      result = d;
+    });
+
+    dlg.addEventListener('close', () => {
+      dlg.remove();
+      resolve(result);
+    }, { once: true });
+
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    input.focus();
+  }).finally(() => {
+    askPending = null;
+  });
+
+  return askPending;
+}
+
+// Devolve: '' (não precisa de documento), o documento, ou null (não há documento).
+async function getDocument(p, manual) {
   if (!needsDocument(p)) return '';
 
-  // Se já foi informado nesta sessão, reutiliza.
-  let document = S.documents.get(p.code) || '';
+  // Reutiliza o que já foi informado nesta sessão.
+  let doc = S.documents.get(p.code) || S.sessionDoc;
 
-  // Atualizações automáticas nunca abrem prompt.
-  if (!document && !manual) return null;
+  // Atualizações automáticas nunca abrem a janela.
+  if (!doc && manual) {
+    doc = await askDocument();
 
-  if (!document) {
-    const answer = prompt(
-      'Esta encomenda precisa de CPF ou CNPJ para ser consultada.\n\nInforme o documento do destinatário:'
-    );
-
-    if (answer === null) return null;
-
-    document = answer.replace(/\D/g, '');
-
-    if (!/^(\d{11}|\d{14})$/.test(document)) {
-      toast('CPF ou CNPJ inválido. Informe 11 ou 14 dígitos.', 'error');
-      return null;
+    if (doc) {
+      S.documents.set(p.code, doc);
+      if (!S.sessionDoc) S.sessionDoc = doc;
     }
-
-    S.documents.set(p.code, document);
   }
 
-  return document;
+  return doc || null;
 }
 
 // ---------- consulta / atualização ----------
@@ -265,30 +330,26 @@ async function refresh(code, { manual = false } = {}) {
     return;
   }
 
-  // Solicita CPF apenas em consulta manual.
-  // No modo automático, sem documento, não realiza a consulta.
-  const document = demo ? '' : getDocument(p, manual);
+  // Sem documento (cancelou ou consulta automática sem CPF): não consulta.
+  const doc = demo ? '' : await getDocument(p, manual);
 
-  if (document === null) {
-    if (manual && needsDocument(p) && !S.documents.has(code)) {
-      return;
-    }
-
-    if (!manual) return;
-  }
+  if (doc === null) return;
 
   S.loading.add(code);
   renderAll();
 
   try {
     const prev = S.cache.get(code);
-    const data = await api.track(p, { demo, document: document || '' });
+    const data = await api.track(p, { demo, document: doc || '' });
 
     S.cache.set(code, data);
 
+    // Não guarda dados do destinatário no IndexedDB.
+    const { recipient, ...semDestinatario } = data;
+
     await db.put('tracking', {
       code,
-      data,
+      data: semDestinatario,
       fetchedAt: Date.now()
     });
 
@@ -472,8 +533,8 @@ $('#formAdd').addEventListener('submit', async (e) => {
 
   const doc = $('#fDoc').value.replace(/\D/g, '');
 
-  if (!$('#fDocWrap').hidden && doc && !/^(\d{11}|\d{14})$/.test(doc)) {
-    return err('CPF (11) ou CNPJ (14) com apenas dígitos.');
+  if (!$('#fDocWrap').hidden && doc && !docValido(doc)) {
+    return err('CPF ou CNPJ inválido. Confira os números.');
   }
 
   try {
@@ -487,6 +548,7 @@ $('#formAdd').addEventListener('submit', async (e) => {
     // Mantém o documento apenas na memória desta sessão.
     if (doc) {
       S.documents.set(code, doc);
+      if (!S.sessionDoc) S.sessionDoc = doc;
     }
   } catch (x) {
     return err(
@@ -540,9 +602,8 @@ document.addEventListener('click', async (e) => {
 
     const p = parcels.find(S.sel);
 
-    // A consulta inicial automática não pede CPF.
-    // Para encomendas que exigem documento, o usuário poderá
-    // informar o CPF ao clicar em Atualizar.
+    // A consulta inicial automática não abre a janela de CPF.
+    // Se o CPF já foi informado ao entrar, ele é reutilizado.
     if (!S.cache.has(S.sel) && !p.lastError && !p.lastCheck) {
       refresh(S.sel);
     }
@@ -663,6 +724,7 @@ document.addEventListener('click', async (e) => {
 
       S.cache.clear();
       S.documents.clear();
+      S.sessionDoc = '';
       S.sel = null;
       S.filter = 'all';
 
@@ -771,7 +833,6 @@ async function autoLoop() {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 
-  setTimeout(autoLoop, 3000);
   setInterval(autoLoop, 5 * 60 * 1000);
 
   window.addEventListener('online', () => {
@@ -781,7 +842,15 @@ async function autoLoop() {
   window.addEventListener('offline', () => {
     toast('Você está offline: mostrando dados salvos.');
   });
+
+  // Pede o CPF a cada entrada (só se houver encomenda que precise dele).
+  // O valor fica apenas em memória e some ao recarregar a página.
+  if (!prefs.get().demo && parcels.all().some(needsDocument)) {
+    S.sessionDoc = (await askDocument()) || '';
+  }
+
+  autoLoop();
 })();
 
-// LocalStorage: encomendas, apelidos, preferências.
+// LocalStorage: encomendas, apelidos, preferências (nunca o CPF).
 // IndexedDB: histórico completo, notificações, geocodificação.

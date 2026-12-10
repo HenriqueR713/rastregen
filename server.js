@@ -18,6 +18,13 @@ function limited(ip) {
   return arr.length > 30;
 }
 
+// Atrás do proxy do Render, remoteAddress é sempre o do proxy.
+// O IP do visitante vem no primeiro valor de X-Forwarded-For.
+function clientIp(req) {
+  return String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '')
+    .split(',')[0].trim();
+}
+
 function send(res, status, body, type = 'application/json') {
   res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
@@ -30,7 +37,7 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/health') return send(res, 200, { ok: true, apiConfigured: api.isConfigured() });
 
   if (p.startsWith('/api/track/') && req.method === 'GET') {
-    if (limited(req.socket.remoteAddress)) return send(res, 429, { error: { code: 'local_rate_limited', message: 'Muitas consultas seguidas. Aguarde um minuto.' } });
+    if (limited(clientIp(req))) return send(res, 429, { error: { code: 'local_rate_limited', message: 'Muitas consultas seguidas. Aguarde um minuto.' } });
     const code = p.slice('/api/track/'.length);
     const out = await api.track({ code, courier: url.searchParams.get('courier') || '', document: req.headers['x-tracking-document'] || '' });
     return send(res, out.status, out.body);

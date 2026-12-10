@@ -1,6 +1,6 @@
 // Service Worker: cache dos arquivos estáticos + funcionamento offline com os dados já salvos.
 // NÃO faz atualização de rastreio em segundo plano (isso exigiria Push + servidor com assinaturas).
-const CACHE = 'rastreador-v2';
+const CACHE = 'rastreador-v3';
 const STATIC = ['./', 'index.html', 'manifest.json', 'css/style.css', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   'js/app.js', 'js/api.js', 'js/carriers.js', 'js/delay.js', 'js/fx.js', 'js/map.js', 'js/notify.js', 'js/storage.js', 'js/util.js'];
 
